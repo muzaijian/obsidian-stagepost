@@ -15,6 +15,19 @@ import { basename, join } from "path";
 const STAGES = ["grill", "spec", "tickets", "implement", "review"] as const;
 type Stage = (typeof STAGES)[number];
 
+type Flow = "lite" | "full";
+
+/**
+ * Not every task deserves the full grill → spec → tickets → implement → review run.
+ * A lite task is one commit away from done; a full task has an issue graph.
+ * The trail is drawn from the flow, so a two-hour change never shows three
+ * hopeless "not started" boxes.
+ */
+const FLOWS: Record<Flow, readonly Stage[]> = {
+  lite: ["grill", "implement"],
+  full: STAGES,
+};
+
 const STAGE_LABELS: Record<Stage, string> = {
   grill: "Grill",
   spec: "Spec",
@@ -73,8 +86,20 @@ interface FeatureState {
   adrCount: number;
 }
 
+/** Everything a widget needs to know about the task it belongs to. */
+interface TaskSpec {
+  feature: string;
+  repoRef: string | null;
+  stage: Stage | null;
+  flow: Flow | null;
+}
+
 function isStage(value: string): value is Stage {
   return (STAGES as readonly string[]).includes(value);
+}
+
+function isFlow(value: string): value is Flow {
+  return value === "lite" || value === "full";
 }
 
 function normalizeStatus(raw: string | null): string {
@@ -253,6 +278,31 @@ function inferStage(state: FeatureState | null, override: Stage | null): Stage {
   return state.hasSpec ? "spec" : "grill";
 }
 
+/**
+ * A `.scratch/<feature>` folder means the task was worked the heavy way at least
+ * once. No folder means it never needed one — it is a lite task. An explicit
+ * `flow:` wins; naming a stage that only the heavy track has implies that track.
+ */
+function resolveFlow(
+  state: FeatureState | null,
+  flowOverride: Flow | null,
+  stageOverride: Stage | null
+): Flow {
+  if (flowOverride) return flowOverride;
+  if (stageOverride && !FLOWS.lite.includes(stageOverride)) return "full";
+  return state ? "full" : "lite";
+}
+
+/** Keep an inferred stage inside the track being drawn. */
+function clampToFlow(stage: Stage, stages: readonly Stage[]): Stage {
+  if (stages.includes(stage)) return stage;
+  const index = STAGES.indexOf(stage);
+  for (let i = index; i >= 0; i -= 1) {
+    if (stages.includes(STAGES[i])) return STAGES[i];
+  }
+  return stages[0];
+}
+
 function isTicketBlocked(ticket: Ticket, all: Ticket[]): boolean {
   if (ticket.blockedBy.length === 0) return false;
   return ticket.blockedBy.some((ref) => {
@@ -270,9 +320,7 @@ class StagepostWidget extends MarkdownRenderChild {
   constructor(
     containerEl: HTMLElement,
     private plugin: StagepostPlugin,
-    private feature: string,
-    private override: Stage | null,
-    private repoRef: string | null
+    private spec: TaskSpec
   ) {
     super(containerEl);
   }
@@ -297,29 +345,51 @@ class StagepostWidget extends MarkdownRenderChild {
     const el = this.containerEl;
     el.empty();
 
-    const resolvedRoot = this.plugin.reader.resolveRoot(this.repoRef);
-    const state = this.plugin.reader.readFeature(this.feature, resolvedRoot);
-    if (!state) {
-      el.createDiv({
-        cls: "stagepost-empty",
-        text: `Stagepost: no feature "${this.feature}" under ${resolvedRoot}`,
-      });
-      return;
-    }
+    const root = this.plugin.reader.resolveRoot(this.spec.repoRef);
+    const state = this.plugin.reader.readFeature(this.spec.feature, root);
+    const flow = resolveFlow(state, this.spec.flow, this.spec.stage);
+    const stages = FLOWS[flow];
 
-    const stage = inferStage(state, this.override);
-    const currentIndex = STAGES.indexOf(stage);
-    const panel = el.createDiv({ cls: "stagepost" });
+    // No folder and no pinned stage: we truly do not know, so light nothing up
+    // rather than pretending the task is at stage one.
+    const traced = state !== null || this.spec.stage !== null;
+    const stage = clampToFlow(inferStage(state, this.spec.stage), stages);
+    const currentIndex = traced ? stages.indexOf(stage) : -1;
+
+    const panel = el.createDiv({ cls: `stagepost is-${flow}` });
+    panel.createSpan({ cls: "stagepost-flow", text: flow });
 
     const trail = panel.createDiv({ cls: "stagepost-trail" });
-    STAGES.forEach((candidate, index) => {
+    stages.forEach((candidate, index) => {
       if (index > 0) trail.createSpan({ cls: "stagepost-arrow", text: "›" });
       const cls =
-        index < currentIndex ? "is-done" : index === currentIndex ? "is-current" : "is-todo";
+        currentIndex < 0
+          ? "is-todo"
+          : index < currentIndex
+            ? "is-done"
+            : index === currentIndex
+              ? "is-current"
+              : "is-todo";
       const stageEl = trail.createDiv({ cls: `stagepost-stage ${cls}` });
       stageEl.createSpan({ cls: "stagepost-dot" });
       stageEl.createSpan({ cls: "stagepost-label", text: STAGE_LABELS[candidate] });
     });
+
+    if (flow === "lite") {
+      const parts = [traced ? `stage: ${stage}` : "single pass · no traces yet"];
+      if (this.spec.repoRef) parts.push(`repo: ${this.spec.repoRef}`);
+      panel.createDiv({ cls: "stagepost-meta", text: parts.join(" · ") });
+      return;
+    }
+
+    // From here the track is full.
+    if (!state) {
+      panel.createDiv({
+        cls: "stagepost-meta",
+        text: `no feature folder "${this.spec.feature}" under ${root}`,
+      });
+      return;
+    }
 
     if (state.tickets.length === 0) {
       panel.createDiv({
@@ -359,7 +429,7 @@ class StagepostWidget extends MarkdownRenderChild {
     const parts = [`${done}/${state.tickets.length} tickets done`];
     if (active) parts.push(`in progress: ${active.id}`);
     if (blocked > 0) parts.push(`${blocked} blocked`);
-    if (this.repoRef) parts.push(`repo: ${this.repoRef}`);
+    if (this.spec.repoRef) parts.push(`repo: ${this.spec.repoRef}`);
     panel.createDiv({ cls: "stagepost-meta", text: parts.join(" · ") });
   }
 
@@ -390,9 +460,6 @@ export default class StagepostPlugin extends Plugin {
 
     this.registerMarkdownCodeBlockProcessor("stagepost", (source, el, ctx) => {
       const feature = (source.match(/feature\s*:\s*(.+)/i)?.[1] ?? "").trim();
-      const rawStage = (source.match(/stage\s*:\s*(\S+)/i)?.[1] ?? "").trim().toLowerCase();
-      const override = isStage(rawStage) ? rawStage : null;
-      const repoRef = (source.match(/(?:repo|project)\s*:\s*(.+)/i)?.[1] ?? "").trim() || null;
       if (!feature) {
         el.createDiv({
           cls: "stagepost-empty",
@@ -400,8 +467,9 @@ export default class StagepostPlugin extends Plugin {
         });
         return;
       }
+      const repoRef = (source.match(/(?:repo|project)\s*:\s*(.+)/i)?.[1] ?? "").trim() || null;
       const holder = el.createDiv({ cls: "stagepost-host" });
-      ctx.addChild(new StagepostWidget(holder, this, feature, override, repoRef));
+      ctx.addChild(new StagepostWidget(holder, this, this.parseSpec(source, feature, repoRef)));
     });
 
     this.addCommand({
@@ -425,16 +493,33 @@ export default class StagepostPlugin extends Plugin {
       const repoRef = this.matchRepoOverride(info.text) ?? noteRepo;
       const root = this.reader.resolveRoot(repoRef);
       const features = this.reader.listFeatures(root);
-      const feature = this.matchFeature(info.text, heading.textContent ?? "", features);
+      const headingText = (heading.textContent ?? "").replace(/\[\[|\]\]/g, "").trim();
+
+      let feature = this.matchFeature(info.text, headingText, features);
+      // A lite task has no folder to match against. Honor the heading when the
+      // section pins a stage or a flow, so notes can carry their own trail.
+      if (!feature && this.hasFlowHint(info.text)) feature = headingText;
       if (!feature) continue;
-      const override = this.matchStageOverride(info.text);
 
       heading.dataset.stagepost = "1";
       const holder = document.createElement("div");
       holder.addClass("stagepost-host");
       heading.insertAdjacentElement("afterend", holder);
-      ctx.addChild(new StagepostWidget(holder, this, feature, override, repoRef));
+      ctx.addChild(new StagepostWidget(holder, this, this.parseSpec(info.text, feature, repoRef)));
     }
+  }
+
+  private parseSpec(section: string, feature: string, repoRef: string | null): TaskSpec {
+    const rawStage = section.match(/^\s*(?:stagepost-)?stage\s*:\s*(\S+)\s*$/im)?.[1] ?? "";
+    const rawFlow = section.match(/^\s*(?:stagepost-)?flow\s*:\s*(\S+)\s*$/im)?.[1] ?? "";
+    const stage = rawStage.trim().toLowerCase();
+    const flow = rawFlow.trim().toLowerCase();
+    return {
+      feature,
+      repoRef,
+      stage: isStage(stage) ? stage : null,
+      flow: isFlow(flow) ? flow : null,
+    };
   }
 
   private noteRepo(sourcePath: string): string | null {
@@ -463,6 +548,10 @@ export default class StagepostPlugin extends Plugin {
   private matchStageOverride(section: string): Stage | null {
     const raw = section.match(/^\s*(?:stagepost-)?stage\s*:\s*(\S+)\s*$/im)?.[1]?.trim().toLowerCase();
     return raw && isStage(raw) ? raw : null;
+  }
+
+  private hasFlowHint(section: string): boolean {
+    return /^\s*(?:stagepost-)?(?:stage|flow)\s*:\s*\S+/im.test(section);
   }
 
   refresh(): void {

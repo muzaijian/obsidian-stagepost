@@ -13,6 +13,39 @@
   gap: 4px;
 }
 
+.stagepost-flow {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 1px 6px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 1.5;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.stagepost.is-lite .stagepost-trail {
+  gap: 2px;
+}
+
+.stagepost.is-lite .stagepost-stage {
+  padding: 3px 7px;
+}
+
+.stagepost.is-lite .stagepost-label {
+  font-size: 11px;
+}
+
+.stagepost.is-lite .stagepost-dot {
+  border-radius: 2px;
+}
+
+.stagepost.is-lite .stagepost-stage.is-todo {
+  opacity: 0.8;
+}
+
 .stagepost-stage {
   display: flex;
   align-items: center;

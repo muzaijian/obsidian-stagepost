@@ -5,11 +5,34 @@ An Obsidian plugin that answers one question: **where does this task actually st
 It reads the traces a plan-driven workflow already leaves on disk — specs, ticket statuses, blocking edges, the glossary — and renders a small **stage trail** under the task heading, so you never have to reconstruct progress from memory:
 
 ```
-Grill ✓ › Spec ✓ › Tickets ✓ › Implement ● › Review ○
-■■■▨□□□□   3/8 tickets done · 2 blocked
+full   Grill ✓ › Spec ✓ › Tickets ✓ › Implement ● › Review ○
+       ■■■▨□□□□   3/8 tickets done · 2 blocked
+
+lite   Grill ✓ › Implement ●
+       stage: implement
 ```
 
+Hold on — a two-hour fix should not show three hopeless "not started" boxes. That is why there are two tracks, and the plugin picks the one the task actually took.
+
 Built for repositories that work the way [mattpocock/skills](https://github.com/mattpocock/skills) does (grill → spec → tickets → implement → review), and for any repo that keeps per-ticket markdown files under a `.scratch/` directory.
+
+## Two tracks
+
+| Track | Trail | Picked when |
+|---|---|---|
+| `full` | Grill › Spec › Tickets › Implement › Review | `.scratch/<feature>/` exists — the task was worked the heavy way at least once |
+| `lite` | Grill › Implement | No feature folder — nothing was ever split into tickets |
+
+The badge above the trail names the track, so you always know which shape you are reading.
+
+Traces upgrade the track by themselves: create the feature folder, write a spec, split tickets, and the same heading starts drawing the full trail — no setting to flip. Pin it when the inference is wrong:
+
+```markdown
+flow: lite     # a single pass; keep the short trail
+flow: full     # force the long trail before the folder exists
+```
+
+A lite task with no folder and no `stage:` line lights nothing up. Stagepost will not guess that work has started; add `stage: implement` and the trail moves.
 
 ## How it works
 
@@ -51,10 +74,11 @@ Active states: `in-progress`, `doing`, `wip`, `started`, `active`, `review`.
      feature: 用户实名制
      ```
 
-     and optionally pin the stage:
+     and optionally pin the stage or the track:
 
      ```
      stage: implement
+     flow: full
      ```
 5. Or skip headings entirely and drop a block anywhere:
 
@@ -101,6 +125,7 @@ If each repository is its own Obsidian vault rather than a folder on one machine
 - **Read-only.** The plugin never writes to your notes or your tracker.
 - **Desktop only.** It reads files outside the vault through Node's `fs`.
 - **Inference, not authority.** Traces tell you *at least* how far a task got. When the guess is wrong, pin it with `stage:` — the one deliberate lie in the system.
+- **No fake boxes.** The trail only contains stages the task's track has. A lite task is never measured against a workflow nobody intended to run.
 - **Click a ticket square** to open that ticket file when it lives inside the vault.
 
 ## Development
