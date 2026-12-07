@@ -1,0 +1,126 @@
+.stagepost-host {
+  margin: -0.25em 0 1em 0;
+}
+
+.stagepost {
+  margin: 0;
+}
+
+.stagepost-trail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.stagepost-stage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s, 6px);
+  background: var(--background-secondary);
+}
+
+.stagepost-stage.is-current {
+  border: 2px solid var(--interactive-accent);
+  background: var(--background-secondary);
+}
+
+.stagepost-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  box-sizing: border-box;
+}
+
+.stagepost-stage.is-done .stagepost-dot {
+  background: var(--color-green);
+}
+
+.stagepost-stage.is-current .stagepost-dot {
+  background: var(--interactive-accent);
+}
+
+.stagepost-stage.is-todo .stagepost-dot {
+  background: transparent;
+  border: 1.5px solid var(--text-faint);
+}
+
+.stagepost-label {
+  font-size: 12px;
+  color: var(--text-normal);
+  white-space: nowrap;
+}
+
+.stagepost-stage.is-todo .stagepost-label,
+.stagepost-stage.is-todo {
+  color: var(--text-muted);
+  opacity: 0.65;
+}
+
+.stagepost-stage.is-current .stagepost-label {
+  color: var(--interactive-accent);
+  font-weight: var(--font-medium, 500);
+}
+
+.stagepost-arrow {
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.stagepost-tickets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.stagepost-ticket {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.stagepost-ticket:hover {
+  border-color: var(--interactive-accent);
+}
+
+.stagepost-ticket.is-done {
+  background: var(--color-green);
+  border-color: var(--color-green);
+}
+
+.stagepost-ticket.is-active {
+  background: var(--color-yellow);
+  border-color: var(--color-yellow);
+}
+
+.stagepost-ticket.is-ready {
+  background: var(--color-blue);
+  border-color: var(--color-blue);
+}
+
+.stagepost-ticket.is-blocked {
+  background: var(--background-modifier-border);
+}
+
+.stagepost-meta {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.stagepost-empty {
+  font-size: 12px;
+  color: var(--text-faint);
+  font-style: italic;
+}

@@ -1,0 +1,7 @@
+node_modules/
+main.js
+main.js.map
+*.map
+.DS_Store
+.obsidian/
+data.json

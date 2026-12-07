@@ -1,0 +1,27 @@
+{
+  "name": "obsidian-stagepost",
+  "version": "0.1.0",
+  "description": "Obsidian plugin that renders a stage trail under each task heading, inferred from the traces left by the grill → spec → tickets → implement → review workflow.",
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production"
+  },
+  "keywords": [
+    "obsidian",
+    "obsidian-plugin",
+    "task",
+    "progress",
+    "workflow"
+  ],
+  "author": "muzaijian",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "builtin-modules": "^3.3.0",
+    "esbuild": "^0.24.0",
+    "obsidian": "^1.7.2",
+    "tslib": "^2.7.0",
+    "typescript": "^5.5.4"
+  }
+}
