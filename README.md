@@ -35,8 +35,15 @@ Active states: `in-progress`, `doing`, `wip`, `started`, `active`, `review`.
 ## Usage
 
 1. Install and enable the plugin.
-2. In **Settings → Stagepost**, set **Scratch root** — absolute (`~/IdeaProjects/bjsmz/.scratch`), or vault-relative (`.scratch`).
-3. Under a task heading, either:
+2. In **Settings → Stagepost**, set **Scratch root** — the default root used when a task does not name a repo. Absolute (`~/IdeaProjects/bjsmz/.scratch`), or vault-relative (`.scratch`).
+3. Optionally add **Project roots** aliases, one per line:
+
+   ```
+   bjsmz = ~/IdeaProjects/bjsmz/.scratch
+   zaj   = ~/IdeaProjects/zaj/.scratch
+   ```
+
+4. Under a task heading, either:
    - name the heading exactly like the feature folder (`.scratch/用户实名制/` → `## 用户实名制`), or
    - add a line anywhere in the section:
 
@@ -49,7 +56,7 @@ Active states: `in-progress`, `doing`, `wip`, `started`, `active`, `review`.
      ```
      stage: implement
      ```
-4. Or skip headings entirely and drop a block anywhere:
+5. Or skip headings entirely and drop a block anywhere:
 
    ````
    ```stagepost
@@ -59,6 +66,35 @@ Active states: `in-progress`, `doing`, `wip`, `started`, `active`, `review`.
    ````
 
 The widget repaints itself when any file in the vault changes, and there is a **Stagepost: Refresh stagepost widgets** command for a manual push.
+
+## Tasks in different repositories
+
+One note can hold tasks from several repos. Each task section resolves its root on its own, most specific first:
+
+1. **Section line** — `repo: bjsmz` (an alias) or `repo: ~/IdeaProjects/zaj/.scratch` (a raw path), in the same section as the heading:
+2. **Note frontmatter** — `stagepost-repo: bjsmz`, for a note dedicated to one project:
+3. **Settings → Scratch root** — the default for everything else.
+
+```markdown
+---
+stagepost-repo: bjsmz
+---
+
+## 用户实名制
+feature: 用户实名制
+
+Trail renders from ~/IdeaProjects/bjsmz/.scratch.
+
+## 安责险排查
+repo: zaj
+feature: 安责险排查
+
+Trail renders from ~/IdeaProjects/zaj/.scratch instead.
+```
+
+When the trail comes from an override, its meta line names the repo, so a wrong path is visible instead of silent.
+
+If each repository is its own Obsidian vault rather than a folder on one machine, the plugin has to be installed in that vault too — a widget can only be rendered by the vault it lives in.
 
 ## Design notes
 

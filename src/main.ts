@@ -46,11 +46,13 @@ const ACTIVE_STATUSES = new Set([
 
 interface StagepostSettings {
   scratchRoot: string;
+  projectRoots: string;
   autoDetectHeadings: boolean;
 }
 
 const DEFAULT_SETTINGS: StagepostSettings = {
   scratchRoot: ".scratch",
+  projectRoots: "",
   autoDetectHeadings: true,
 };
 
@@ -156,12 +158,16 @@ function parseTicket(filePath: string): Ticket {
 }
 
 class ScratchReader {
-  private cache: { at: number; features: string[] } | null = null;
+  private caches = new Map<string, { at: number; features: string[] }>();
 
   constructor(private plugin: StagepostPlugin) {}
 
-  rootPath(): string {
-    const configured = (this.plugin.settings.scratchRoot || ".scratch").trim();
+  resolveRoot(repoRef: string | null): string {
+    let configured = ((repoRef ?? "").trim() || this.plugin.settings.scratchRoot || ".scratch").trim();
+
+    const alias = this.plugin.projectAliases().get(configured.toLowerCase());
+    if (alias) configured = alias;
+
     if (configured.startsWith("~")) {
       const home = process.env.HOME || process.env.USERPROFILE || "";
       return join(home, configured.slice(1));
@@ -173,11 +179,11 @@ class ScratchReader {
     return base ? join(base, configured) : configured;
   }
 
-  listFeatures(): string[] {
+  listFeatures(root: string): string[] {
     const now = Date.now();
-    if (this.cache && now - this.cache.at < 2000) return this.cache.features;
+    const cached = this.caches.get(root);
+    if (cached && now - cached.at < 2000) return cached.features;
 
-    const root = this.rootPath();
     let features: string[] = [];
     try {
       if (existsSync(root)) {
@@ -189,12 +195,12 @@ class ScratchReader {
     } catch {
       features = [];
     }
-    this.cache = { at: now, features };
+    this.caches.set(root, { at: now, features });
     return features;
   }
 
-  readFeature(name: string): FeatureState | null {
-    const dir = join(this.rootPath(), name);
+  readFeature(name: string, root: string): FeatureState | null {
+    const dir = join(root, name);
     if (!existsSync(dir)) return null;
 
     const tickets: Ticket[] = [];
@@ -222,7 +228,7 @@ class ScratchReader {
       hasSpec = false;
     }
 
-    const repoRoot = join(this.rootPath(), "..");
+    const repoRoot = join(root, "..");
     const hasGlossary =
       existsSync(join(repoRoot, "GLOSSARY.md")) || existsSync(join(repoRoot, "GLOSSARY-MAP.md"));
 
@@ -265,7 +271,8 @@ class StagepostWidget extends MarkdownRenderChild {
     containerEl: HTMLElement,
     private plugin: StagepostPlugin,
     private feature: string,
-    private override: Stage | null
+    private override: Stage | null,
+    private repoRef: string | null
   ) {
     super(containerEl);
   }
@@ -290,20 +297,21 @@ class StagepostWidget extends MarkdownRenderChild {
     const el = this.containerEl;
     el.empty();
 
-    const state = this.plugin.reader.readFeature(this.feature);
+    const resolvedRoot = this.plugin.reader.resolveRoot(this.repoRef);
+    const state = this.plugin.reader.readFeature(this.feature, resolvedRoot);
     if (!state) {
       el.createDiv({
         cls: "stagepost-empty",
-        text: `Stagepost: no feature "${this.feature}" under ${this.plugin.reader.rootPath()}`,
+        text: `Stagepost: no feature "${this.feature}" under ${resolvedRoot}`,
       });
       return;
     }
 
     const stage = inferStage(state, this.override);
     const currentIndex = STAGES.indexOf(stage);
-    const root = el.createDiv({ cls: "stagepost" });
+    const panel = el.createDiv({ cls: "stagepost" });
 
-    const trail = root.createDiv({ cls: "stagepost-trail" });
+    const trail = panel.createDiv({ cls: "stagepost-trail" });
     STAGES.forEach((candidate, index) => {
       if (index > 0) trail.createSpan({ cls: "stagepost-arrow", text: "›" });
       const cls =
@@ -314,7 +322,7 @@ class StagepostWidget extends MarkdownRenderChild {
     });
 
     if (state.tickets.length === 0) {
-      root.createDiv({
+      panel.createDiv({
         cls: "stagepost-meta",
         text: state.hasSpec ? "Spec written, tickets not split yet" : "Grilling, no spec yet",
       });
@@ -332,7 +340,7 @@ class StagepostWidget extends MarkdownRenderChild {
         !isTicketBlocked(ticket, state.tickets)
     );
 
-    const row = root.createDiv({ cls: "stagepost-tickets" });
+    const row = panel.createDiv({ cls: "stagepost-tickets" });
     for (const ticket of state.tickets) {
       const blockedNow = !isDoneStatus(ticket.status) && isTicketBlocked(ticket, state.tickets);
       const cls = isDoneStatus(ticket.status)
@@ -351,7 +359,8 @@ class StagepostWidget extends MarkdownRenderChild {
     const parts = [`${done}/${state.tickets.length} tickets done`];
     if (active) parts.push(`in progress: ${active.id}`);
     if (blocked > 0) parts.push(`${blocked} blocked`);
-    root.createDiv({ cls: "stagepost-meta", text: parts.join(" · ") });
+    if (this.repoRef) parts.push(`repo: ${this.repoRef}`);
+    panel.createDiv({ cls: "stagepost-meta", text: parts.join(" · ") });
   }
 
   private openTicket(ticket: Ticket): void {
@@ -383,6 +392,7 @@ export default class StagepostPlugin extends Plugin {
       const feature = (source.match(/feature\s*:\s*(.+)/i)?.[1] ?? "").trim();
       const rawStage = (source.match(/stage\s*:\s*(\S+)/i)?.[1] ?? "").trim().toLowerCase();
       const override = isStage(rawStage) ? rawStage : null;
+      const repoRef = (source.match(/(?:repo|project)\s*:\s*(.+)/i)?.[1] ?? "").trim() || null;
       if (!feature) {
         el.createDiv({
           cls: "stagepost-empty",
@@ -391,7 +401,7 @@ export default class StagepostPlugin extends Plugin {
         return;
       }
       const holder = el.createDiv({ cls: "stagepost-host" });
-      ctx.addChild(new StagepostWidget(holder, this, feature, override));
+      ctx.addChild(new StagepostWidget(holder, this, feature, override, repoRef));
     });
 
     this.addCommand({
@@ -405,12 +415,16 @@ export default class StagepostPlugin extends Plugin {
 
   processHeadings(el: HTMLElement, ctx: MarkdownPostProcessorContext): void {
     if (!this.settings.autoDetectHeadings) return;
-    const features = this.reader.listFeatures();
+    const noteRepo = this.noteRepo(ctx.sourcePath);
 
     for (const heading of Array.from(el.querySelectorAll<HTMLElement>("h1, h2, h3"))) {
       if (heading.dataset.stagepost === "1") continue;
       const info = ctx.getSectionInfo(heading);
       if (!info) continue;
+
+      const repoRef = this.matchRepoOverride(info.text) ?? noteRepo;
+      const root = this.reader.resolveRoot(repoRef);
+      const features = this.reader.listFeatures(root);
       const feature = this.matchFeature(info.text, heading.textContent ?? "", features);
       if (!feature) continue;
       const override = this.matchStageOverride(info.text);
@@ -419,8 +433,21 @@ export default class StagepostPlugin extends Plugin {
       const holder = document.createElement("div");
       holder.addClass("stagepost-host");
       heading.insertAdjacentElement("afterend", holder);
-      ctx.addChild(new StagepostWidget(holder, this, feature, override));
+      ctx.addChild(new StagepostWidget(holder, this, feature, override, repoRef));
     }
+  }
+
+  private noteRepo(sourcePath: string): string | null {
+    const file = this.app.vault.getAbstractFileByPath(sourcePath);
+    if (!(file instanceof TFile)) return null;
+    const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
+    const raw = frontmatter?.["stagepost-repo"] ?? frontmatter?.["stagepost_repo"];
+    return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+  }
+
+  private matchRepoOverride(section: string): string | null {
+    const raw = section.match(/^\s*(?:stagepost-)?(?:repo|project)\s*:\s*(.+)$/im)?.[1]?.trim();
+    return raw ? raw : null;
   }
 
   private matchFeature(section: string, headingText: string, features: string[]): string | null {
@@ -451,6 +478,15 @@ export default class StagepostPlugin extends Plugin {
 
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
+  }
+
+  projectAliases(): Map<string, string> {
+    const aliases = new Map<string, string>();
+    for (const line of (this.settings.projectRoots || "").split(/\r?\n/)) {
+      const match = line.match(/^\s*([^=]+?)\s*=\s*(.+)$/);
+      if (match) aliases.set(match[1].trim().toLowerCase(), match[2].trim());
+    }
+    return aliases;
   }
 
   vaultBasePath(): string {
@@ -484,7 +520,7 @@ class StagepostSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Scratch root")
       .setDesc(
-        "Path to the repo's .scratch directory. Accepts an absolute path, a ~ path, or a path relative to the vault."
+        "Default root used when a task does not name a repo. Accepts an absolute path, a ~ path, or a path relative to the vault."
       )
       .addText((text) =>
         text
@@ -496,6 +532,22 @@ class StagepostSettingTab extends PluginSettingTab {
             this.plugin.refresh();
           })
       );
+
+    new Setting(containerEl)
+      .setName("Project roots")
+      .setDesc(
+        "Optional aliases, one per line: `name = path`. A task section then says `repo: name`; raw paths work too."
+      )
+      .addTextArea((area) => {
+        area.inputEl.rows = 4;
+        area.setPlaceholder("bjsmz = ~/IdeaProjects/bjsmz/.scratch");
+        area.setValue(this.plugin.settings.projectRoots);
+        area.onChange(async (value) => {
+          this.plugin.settings.projectRoots = value;
+          await this.plugin.saveSettings();
+          this.plugin.refresh();
+        });
+      });
 
     new Setting(containerEl)
       .setName("Auto-detect under headings")
