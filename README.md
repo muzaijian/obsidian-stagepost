@@ -128,6 +128,18 @@ If each repository is its own Obsidian vault rather than a folder on one machine
 - **No fake boxes.** The trail only contains stages the task's track has. A lite task is never measured against a workflow nobody intended to run.
 - **Click a ticket square** to open that ticket file when it lives inside the vault.
 
+## Releasing
+
+Pushing a tag builds and publishes the release, so nothing is uploaded by hand:
+
+```bash
+npm run release patch     # or minor / major / an explicit 0.2.0
+```
+
+The script bumps `package.json`, `manifest.json` and `versions.json`, commits, tags and pushes. `.github/workflows/release.yml` then runs `npm ci` and `npm run build` on that tag, refuses to continue if the tag differs from the manifest version, and attaches `main.js`, `manifest.json` and `styles.css` to the GitHub release — the three files Obsidian downloads.
+
+Run the workflow from the **Actions** tab against an existing tag to repair a release whose assets went missing.
+
 ## Development
 
 ```bash
