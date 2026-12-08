@@ -55,8 +55,11 @@ const run = (cmd) => execSync(cmd, { stdio: "inherit" });
 run("npm run build");
 run("git add package.json manifest.json versions.json");
 run(`git commit -m "chore: 发布 ${next}"`);
-run(`git tag ${next}`);
+// Annotated, not lightweight: `git push --follow-tags` ignores lightweight tags,
+// so a lightweight tag would silently stay local and no release would be built.
+run(`git tag -a ${next} -m "${next}"`);
 run("git push origin HEAD --follow-tags");
+run(`git push origin ${next}`);
 
 console.log(`\n${next} pushed. The Release workflow is building it now:`);
 console.log("https://github.com/muzaijian/obsidian-stagepost/actions");
