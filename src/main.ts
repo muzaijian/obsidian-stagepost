@@ -6,11 +6,64 @@ import {
   Notice,
   Plugin,
   PluginSettingTab,
-  Setting,
+  SettingDefinitionItem,
   TFile,
 } from "obsidian";
-import { existsSync, readdirSync, readFileSync } from "fs";
-import { basename, join } from "path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+
+/**
+ * The plugin reads a small, fixed slice of the filesystem: markdown files under
+ * the scratch roots the user configures, never anything else, and never writes.
+ * Every value crossing that boundary is narrowed from `unknown` so a missing or
+ * mismatched Node type definition cannot turn the reader into unchecked `any`.
+ */
+function readTextFile(filePath: string): string {
+  try {
+    const data: unknown = readFileSync(filePath, { encoding: "utf8" });
+    return typeof data === "string" ? data : "";
+  } catch {
+    return "";
+  }
+}
+
+function pathExists(target: string): boolean {
+  try {
+    return existsSync(target) === true;
+  } catch {
+    return false;
+  }
+}
+
+function isDirectoryEntry(value: unknown): value is { name: string } {
+  if (typeof value !== "object" || value === null) return false;
+  const entry = value as { name?: unknown; isDirectory?: unknown };
+  if (typeof entry.name !== "string") return false;
+  if (typeof entry.isDirectory !== "function") return false;
+  return (entry.isDirectory as () => unknown)() === true;
+}
+
+function listDirectories(dir: string): string[] {
+  try {
+    const entries: unknown = readdirSync(dir, { withFileTypes: true });
+    const list = Array.isArray(entries) ? (entries as unknown[]) : [];
+    return list.filter(isDirectoryEntry).map((entry) => entry.name).sort();
+  } catch {
+    return [];
+  }
+}
+
+function listMarkdownFiles(dir: string): string[] {
+  try {
+    const entries: unknown = readdirSync(dir);
+    const list = Array.isArray(entries) ? (entries as unknown[]) : [];
+    return list.filter(
+      (name): name is string => typeof name === "string" && /\.md$/i.test(name)
+    );
+  } catch {
+    return [];
+  }
+}
 
 const STAGES = ["grill", "spec", "tickets", "implement", "review"] as const;
 type Stage = (typeof STAGES)[number];
@@ -159,8 +212,9 @@ function parseList(raw: string | null): string[] {
     .filter(Boolean);
 }
 
-function parseTicket(filePath: string): Ticket {
-  const raw = readFileSync(filePath, "utf8");
+function parseTicket(filePath: string): Ticket | null {
+  const raw = readTextFile(filePath);
+  if (!raw) return null;
   const { fields, body } = splitFrontmatter(raw);
   const fileTitle = basename(filePath, ".md");
   const idMatch = fileTitle.match(/^([A-Z]+-\d+|\d+)/);
@@ -187,21 +241,23 @@ class ScratchReader {
 
   constructor(private plugin: StagepostPlugin) {}
 
-  resolveRoot(repoRef: string | null): string {
+  /**
+   * Resolve a task's scratch root. `null` means the reference cannot be
+   * resolved without guessing: a `~` path needs the OS home directory, and this
+   * plugin deliberately does not read environment or user information.
+   */
+  resolveRoot(repoRef: string | null): string | null {
     let configured = ((repoRef ?? "").trim() || this.plugin.settings.scratchRoot || ".scratch").trim();
 
     const alias = this.plugin.projectAliases().get(configured.toLowerCase());
     if (alias) configured = alias;
 
-    if (configured.startsWith("~")) {
-      const home = process.env.HOME || process.env.USERPROFILE || "";
-      return join(home, configured.slice(1));
-    }
+    if (!configured || configured.startsWith("~")) return null;
     if (/^[A-Za-z]:[\\/]/.test(configured) || configured.startsWith("/")) {
       return configured;
     }
     const base = this.plugin.vaultBasePath();
-    return base ? join(base, configured) : configured;
+    return base ? join(base, configured) : null;
   }
 
   listFeatures(root: string): string[] {
@@ -209,61 +265,30 @@ class ScratchReader {
     const cached = this.caches.get(root);
     if (cached && now - cached.at < 2000) return cached.features;
 
-    let features: string[] = [];
-    try {
-      if (existsSync(root)) {
-        features = readdirSync(root, { withFileTypes: true })
-          .filter((entry) => entry.isDirectory())
-          .map((entry) => entry.name)
-          .sort();
-      }
-    } catch {
-      features = [];
-    }
+    const features = listDirectories(root);
     this.caches.set(root, { at: now, features });
     return features;
   }
 
   readFeature(name: string, root: string): FeatureState | null {
     const dir = join(root, name);
-    if (!existsSync(dir)) return null;
+    if (!pathExists(dir)) return null;
 
-    const tickets: Ticket[] = [];
     const ticketsDir = join(dir, "issues");
-    try {
-      if (existsSync(ticketsDir)) {
-        for (const file of readdirSync(ticketsDir)) {
-          if (!file.toLowerCase().endsWith(".md")) continue;
-          try {
-            tickets.push(parseTicket(join(ticketsDir, file)));
-          } catch {
-            continue;
-          }
-        }
-      }
-    } catch {
-      // unreadable issues directory: keep the empty list
+    const tickets: Ticket[] = [];
+    for (const file of listMarkdownFiles(ticketsDir)) {
+      const ticket = parseTicket(join(ticketsDir, file));
+      if (ticket) tickets.push(ticket);
     }
     tickets.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
 
-    let hasSpec = false;
-    try {
-      hasSpec = readdirSync(dir).some((file) => /\.md$/i.test(file) && /spec/i.test(file));
-    } catch {
-      hasSpec = false;
-    }
+    const hasSpec = listMarkdownFiles(dir).some((file) => /spec/i.test(file));
 
     const repoRoot = join(root, "..");
     const hasGlossary =
-      existsSync(join(repoRoot, "GLOSSARY.md")) || existsSync(join(repoRoot, "GLOSSARY-MAP.md"));
+      pathExists(join(repoRoot, "GLOSSARY.md")) || pathExists(join(repoRoot, "GLOSSARY-MAP.md"));
 
-    let adrCount = 0;
-    try {
-      const adrDir = join(repoRoot, "docs", "adr");
-      if (existsSync(adrDir)) adrCount = readdirSync(adrDir).filter((f) => f.endsWith(".md")).length;
-    } catch {
-      adrCount = 0;
-    }
+    const adrCount = listMarkdownFiles(join(repoRoot, "docs", "adr")).length;
 
     return { name, dir, tickets, hasSpec, hasGlossary, adrCount };
   }
@@ -346,6 +371,13 @@ class StagepostWidget extends MarkdownRenderChild {
     el.empty();
 
     const root = this.plugin.reader.resolveRoot(this.spec.repoRef);
+    if (root === null) {
+      el.createDiv({
+        cls: "stagepost-empty",
+        text: "Stagepost: this task needs an absolute path, or an alias under Settings → Project roots. `~` is not expanded.",
+      });
+      return;
+    }
     const state = this.plugin.reader.readFeature(this.spec.feature, root);
     const flow = resolveFlow(state, this.spec.flow, this.spec.stage);
     const stages = FLOWS[flow];
@@ -474,7 +506,7 @@ export default class StagepostPlugin extends Plugin {
 
     this.addCommand({
       id: "refresh",
-      name: "Refresh stagepost widgets",
+      name: "Refresh task stages",
       callback: () => this.refresh(),
     });
 
@@ -492,6 +524,7 @@ export default class StagepostPlugin extends Plugin {
 
       const repoRef = this.matchRepoOverride(info.text) ?? noteRepo;
       const root = this.reader.resolveRoot(repoRef);
+      if (root === null) continue;
       const features = this.reader.listFeatures(root);
       const headingText = (heading.textContent ?? "").replace(/\[\[|\]\]/g, "").trim();
 
@@ -502,8 +535,7 @@ export default class StagepostPlugin extends Plugin {
       if (!feature) continue;
 
       heading.dataset.stagepost = "1";
-      const holder = document.createElement("div");
-      holder.addClass("stagepost-host");
+      const holder = createDiv({ cls: "stagepost-host" });
       heading.insertAdjacentElement("afterend", holder);
       ctx.addChild(new StagepostWidget(holder, this, this.parseSpec(info.text, feature, repoRef)));
     }
@@ -525,8 +557,12 @@ export default class StagepostPlugin extends Plugin {
   private noteRepo(sourcePath: string): string | null {
     const file = this.app.vault.getAbstractFileByPath(sourcePath);
     if (!(file instanceof TFile)) return null;
-    const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
-    const raw = frontmatter?.["stagepost-repo"] ?? frontmatter?.["stagepost_repo"];
+    const cached: unknown = this.app.metadataCache.getFileCache(file);
+    if (!cached || typeof cached !== "object") return null;
+    const frontmatter: unknown = (cached as { frontmatter?: unknown }).frontmatter;
+    if (!frontmatter || typeof frontmatter !== "object") return null;
+    const fields = frontmatter as Record<string, unknown>;
+    const raw = fields["stagepost-repo"] ?? fields["stagepost_repo"];
     return typeof raw === "string" && raw.trim() ? raw.trim() : null;
   }
 
@@ -562,7 +598,20 @@ export default class StagepostPlugin extends Plugin {
   }
 
   async loadSettings(): Promise<void> {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const stored: unknown = await this.loadData();
+    const data = (stored && typeof stored === "object" ? stored : {}) as Partial<StagepostSettings>;
+    this.settings = {
+      scratchRoot:
+        typeof data.scratchRoot === "string" && data.scratchRoot.trim()
+          ? data.scratchRoot
+          : DEFAULT_SETTINGS.scratchRoot,
+      projectRoots:
+        typeof data.projectRoots === "string" ? data.projectRoots : DEFAULT_SETTINGS.projectRoots,
+      autoDetectHeadings:
+        typeof data.autoDetectHeadings === "boolean"
+          ? data.autoDetectHeadings
+          : DEFAULT_SETTINGS.autoDetectHeadings,
+    };
   }
 
   async saveSettings(): Promise<void> {
@@ -602,59 +651,55 @@ class StagepostSettingTab extends PluginSettingTab {
     super(app, plugin);
   }
 
-  display(): void {
-    const { containerEl } = this;
-    containerEl.empty();
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    return [
+      {
+        name: "Scratch root",
+        desc: "Used when a task does not name a repo. Absolute path, or a path relative to the vault. `~` is not expanded.",
+        control: {
+          type: "text",
+          key: "scratchRoot",
+          placeholder: ".scratch",
+          defaultValue: DEFAULT_SETTINGS.scratchRoot,
+        },
+      },
+      {
+        name: "Project roots",
+        desc: "Aliases, one per line: `name = path`. A task section then says `repo: name`; raw paths work too.",
+        control: {
+          type: "textarea",
+          key: "projectRoots",
+          placeholder: "bjsmz = C:/Users/me/IdeaProjects/bjsmz/.scratch",
+          defaultValue: DEFAULT_SETTINGS.projectRoots,
+        },
+      },
+      {
+        name: "Auto-detect under headings",
+        desc: "Render a trail under any heading whose text matches a feature folder, or whose section contains `feature: <name>`.",
+        control: {
+          type: "toggle",
+          key: "autoDetectHeadings",
+          defaultValue: DEFAULT_SETTINGS.autoDetectHeadings,
+        },
+      },
+      {
+        name: "Refresh now",
+        desc: "Re-read the scratch directories and repaint open notes.",
+        action: () => this.plugin.refresh(),
+      },
+    ];
+  }
 
-    new Setting(containerEl)
-      .setName("Scratch root")
-      .setDesc(
-        "Default root used when a task does not name a repo. Accepts an absolute path, a ~ path, or a path relative to the vault."
-      )
-      .addText((text) =>
-        text
-          .setPlaceholder(".scratch")
-          .setValue(this.plugin.settings.scratchRoot)
-          .onChange(async (value) => {
-            this.plugin.settings.scratchRoot = value.trim() || ".scratch";
-            await this.plugin.saveSettings();
-            this.plugin.refresh();
-          })
-      );
+  getControlValue(key: string): unknown {
+    return (this.plugin.settings as unknown as Record<string, unknown>)[key];
+  }
 
-    new Setting(containerEl)
-      .setName("Project roots")
-      .setDesc(
-        "Optional aliases, one per line: `name = path`. A task section then says `repo: name`; raw paths work too."
-      )
-      .addTextArea((area) => {
-        area.inputEl.rows = 4;
-        area.setPlaceholder("bjsmz = ~/IdeaProjects/bjsmz/.scratch");
-        area.setValue(this.plugin.settings.projectRoots);
-        area.onChange(async (value) => {
-          this.plugin.settings.projectRoots = value;
-          await this.plugin.saveSettings();
-          this.plugin.refresh();
-        });
-      });
-
-    new Setting(containerEl)
-      .setName("Auto-detect under headings")
-      .setDesc(
-        "Render a stage trail under any heading whose text matches a feature folder, or whose section contains `feature: <name>`."
-      )
-      .addToggle((toggle) =>
-        toggle.setValue(this.plugin.settings.autoDetectHeadings).onChange(async (value) => {
-          this.plugin.settings.autoDetectHeadings = value;
-          await this.plugin.saveSettings();
-        })
-      );
-
-    new Setting(containerEl)
-      .setName("Refresh now")
-      .setDesc("Re-read the scratch directory and repaint open notes.")
-      .addButton((button) =>
-        button.setButtonText("Refresh").onClick(() => this.plugin.refresh())
-      );
+  async setControlValue(key: string, value: unknown): Promise<void> {
+    if (!(key in DEFAULT_SETTINGS)) return;
+    const settings = this.plugin.settings as unknown as Record<string, unknown>;
+    settings[key] = value;
+    await this.plugin.saveSettings();
+    // Text edits change which folder is read, so the open notes need a repaint.
+    if (key !== "autoDetectHeadings") this.plugin.refresh();
   }
 }

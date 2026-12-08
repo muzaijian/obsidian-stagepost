@@ -57,13 +57,13 @@ Active states: `in-progress`, `doing`, `wip`, `started`, `active`, `review`.
 
 ## Usage
 
-1. Install and enable the plugin.
-2. In **Settings → Stagepost**, set **Scratch root** — the default root used when a task does not name a repo. Absolute (`~/IdeaProjects/bjsmz/.scratch`), or vault-relative (`.scratch`).
+1. Install and enable the plugin (Obsidian 1.13 or newer).
+2. In **Settings → Stagepost**, set **Scratch root** — the default root used when a task does not name a repo. Absolute (`C:/Users/me/IdeaProjects/bjsmz/.scratch`), or vault-relative (`.scratch`). `~` is not expanded; use a full path.
 3. Optionally add **Project roots** aliases, one per line:
 
    ```
-   bjsmz = ~/IdeaProjects/bjsmz/.scratch
-   zaj   = ~/IdeaProjects/zaj/.scratch
+   bjsmz = C:/Users/me/IdeaProjects/bjsmz/.scratch
+   zaj   = C:/Users/me/IdeaProjects/zaj/.scratch
    ```
 
 4. Under a task heading, either:
@@ -89,13 +89,13 @@ Active states: `in-progress`, `doing`, `wip`, `started`, `active`, `review`.
    ```
    ````
 
-The widget repaints itself when any file in the vault changes, and there is a **Stagepost: Refresh stagepost widgets** command for a manual push.
+The widget repaints itself when any file in the vault changes, and there is a **Refresh task stages** command for a manual push.
 
 ## Tasks in different repositories
 
 One note can hold tasks from several repos. Each task section resolves its root on its own, most specific first:
 
-1. **Section line** — `repo: bjsmz` (an alias) or `repo: ~/IdeaProjects/zaj/.scratch` (a raw path), in the same section as the heading:
+1. **Section line** — `repo: bjsmz` (an alias) or `repo: C:/Users/me/IdeaProjects/zaj/.scratch` (a raw path), in the same section as the heading:
 2. **Note frontmatter** — `stagepost-repo: bjsmz`, for a note dedicated to one project:
 3. **Settings → Scratch root** — the default for everything else.
 
@@ -107,26 +107,34 @@ stagepost-repo: bjsmz
 ## 用户实名制
 feature: 用户实名制
 
-Trail renders from ~/IdeaProjects/bjsmz/.scratch.
+Trail renders from C:/Users/me/IdeaProjects/bjsmz/.scratch.
 
 ## 安责险排查
 repo: zaj
 feature: 安责险排查
 
-Trail renders from ~/IdeaProjects/zaj/.scratch instead.
+Trail renders from C:/Users/me/IdeaProjects/zaj/.scratch instead.
 ```
 
 When the trail comes from an override, its meta line names the repo, so a wrong path is visible instead of silent.
 
 If each repository is its own Obsidian vault rather than a folder on one machine, the plugin has to be installed in that vault too — a widget can only be rendered by the vault it lives in.
 
+## What it reads
+
+Stagepost reads, and only reads:
+
+- **Markdown files under the scratch roots you configure** — ticket files, spec files, `GLOSSARY.md`, `docs/adr/*.md`. Nothing outside those roots is opened.
+- **No system identity.** It does not read environment variables, the hostname, the user name, or the home directory. That is also why `~` paths are rejected instead of expanded.
+- **No writes.** Nothing is created, modified or deleted — not in the vault, not in the repositories.
+- **Desktop only.** Reading outside the vault needs Node's `fs`, which the mobile app does not expose.
+
 ## Design notes
 
-- **Read-only.** The plugin never writes to your notes or your tracker.
-- **Desktop only.** It reads files outside the vault through Node's `fs`.
 - **Inference, not authority.** Traces tell you *at least* how far a task got. When the guess is wrong, pin it with `stage:` — the one deliberate lie in the system.
 - **No fake boxes.** The trail only contains stages the task's track has. A lite task is never measured against a workflow nobody intended to run.
 - **Click a ticket square** to open that ticket file when it lives inside the vault.
+- **Every setting is searchable** — the settings tab is declared through Obsidian's settings API, so "Scratch root" and friends turn up in settings search.
 
 ## Releasing
 

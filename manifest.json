@@ -2,7 +2,7 @@
   "id": "stagepost",
   "name": "Stagepost",
   "version": "0.1.0",
-  "minAppVersion": "1.4.0",
+  "minAppVersion": "1.13.0",
   "description": "Shows where each task stands in the grill → spec → tickets → implement → review pipeline, rendered as a stage trail under the task heading.",
   "author": "muzaijian",
   "authorUrl": "https://github.com/muzaijian",
