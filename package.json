@@ -1,6 +1,6 @@
 {
   "name": "obsidian-stagepost",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Obsidian plugin that renders a stage trail under each task heading, inferred from the traces left by the grill → spec → tickets → implement → review workflow.",
   "main": "main.js",
   "scripts": {
